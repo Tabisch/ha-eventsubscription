@@ -5,7 +5,7 @@
     "@tabisch"
   ],
   "requirements": [
-    "hawhodid"
+    "hawhodid==0.0.2"
   ],
   "documentation": "https://github.com/Tabisch/ha-eventsubscription",
   "iot_class": "assumed_state",
