@@ -2,6 +2,7 @@
 
 DOMAIN = "eventsubscription"
 PERSONNOTIFY_DOMAIN = "personnotify"
+NOTIFY_DOMAIN = "notify"
 
 ATTR_EVENTNAME = "eventname"
 ATTR_TARGETTEXT = "targetText"

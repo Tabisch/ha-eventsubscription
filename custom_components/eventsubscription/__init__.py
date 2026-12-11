@@ -28,18 +28,13 @@ coordinatorEntity = None
 
 async def async_setup(hass: HomeAssistant, config: ConfigEntry) -> bool:
     """Set up eventsubscription from a config entry."""
-    notify_entries = hass.config_entries.async_entries(domain="group")
-    person_notify_entities = []
-
-    for entry in notify_entries:
-        if entry.source == PERSONNOTIFY_DOMAIN:
-            person_notify_entities.append(entry)
-
-    if len(person_notify_entities) == 0:
-        _LOGGER.error(
-            "Seems that ha-person-notify is not installed - ha-person-notify is a prerequisite"
+    # ha-person-notify is listed in the manifest's dependencies, so Home
+    # Assistant sets it up before this integration.
+    if not hass.config_entries.async_entries(PERSONNOTIFY_DOMAIN):
+        _LOGGER.warning(
+            "ha-person-notify has no config entry yet - add the Person notify "
+            "integration, otherwise no messages can be sent"
         )
-        return False
 
     WhoDid(hass=hass)
 

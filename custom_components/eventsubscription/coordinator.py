@@ -7,9 +7,10 @@ from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
 )
 
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 
-from .const import DOMAIN, PERSONNOTIFY_DOMAIN
+from .const import DOMAIN, NOTIFY_DOMAIN, PERSONNOTIFY_DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -116,24 +117,22 @@ class EventSubscriptionCoordinator(DataUpdateCoordinator):
         return self.data
 
     async def sendMessage(self, userids, message):
-        """asd"""
-        notify_entries = self.hass.config_entries.async_entries(domain="group")
-        person_notify_entities = []
-
-        for entry in notify_entries:
-            if entry.source == PERSONNOTIFY_DOMAIN:
-                person_notify_entities.append(entry)
+        """Send a message to the ha-person-notify entity of each user."""
+        ent_reg = er.async_get(self.hass)
 
         for userid in userids:
-            for entry in person_notify_entities:
-                if entry.data["user_id"] == userid:
-                    _LOGGER.debug(f"Notifiy user with user_id {userid}")
+            entity_id = ent_reg.async_get_entity_id(
+                NOTIFY_DOMAIN, PERSONNOTIFY_DOMAIN, userid
+            )
+            if entity_id is None:
+                _LOGGER.warning(f"No ha-person-notify entity for user_id {userid}")
+                continue
 
-                    await self.hass.services.async_call(
-                        domain="notify",
-                        service="send_message",
-                        target={
-                            "entity_id": f"{entry.options['group_type']}.{entry.options['name']}"
-                        },
-                        service_data={"title": "", "message": message},
-                    )
+            _LOGGER.debug(f"Notify user with user_id {userid}")
+
+            await self.hass.services.async_call(
+                domain=NOTIFY_DOMAIN,
+                service="send_message",
+                target={"entity_id": entity_id},
+                service_data={"title": "", "message": message},
+            )

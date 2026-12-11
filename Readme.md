@@ -28,5 +28,5 @@ Reset the list of subscribed users. \
 <img width="1208" height="249" alt="image" src="https://github.com/user-attachments/assets/94274d3d-8829-4612-8d96-272ae52021ea" />
 
 ## Prerequisites
-This integration has https://github.com/Tabisch/ha-person-notify as a prerequisite. \
-If you do fulfill that prerequisite, this integration will not work.
+This integration has https://github.com/Tabisch/ha-person-notify (version 0.1.0 or newer) as a prerequisite. \
+If you do not fulfill that prerequisite, this integration will not work.
