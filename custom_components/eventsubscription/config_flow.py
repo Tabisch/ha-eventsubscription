@@ -39,6 +39,10 @@ class RemoteNowFlow(ConfigFlow, domain=DOMAIN):
         """Handle the initial step."""
         errors: dict[str, str] = {}
         if user_input is not None:
+            # The event name is used as the entities' unique_id.
+            self._async_abort_entries_match(
+                {ATTR_EVENTNAME: user_input[ATTR_EVENTNAME]}
+            )
             return self.async_create_entry(
                 title=user_input[ATTR_EVENTNAME], data=user_input
             )

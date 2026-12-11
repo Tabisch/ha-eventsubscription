@@ -1,0 +1,18 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "data": {
+          "eventname": "Event name",
+          "subscribemessage": "Message when subscribing",
+          "completemessage": "Message when the event completes",
+          "unsubscribemessage": "Message when unsubscribing",
+          "deleteaftercompletion": "Remove all subscribers after completion"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "An event with this name already exists."
+    }
+  }
+}
