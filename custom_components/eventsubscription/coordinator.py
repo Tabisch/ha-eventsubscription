@@ -1,5 +1,6 @@
 """Example integration using DataUpdateCoordinator."""
 
+import asyncio
 import logging
 
 from homeassistant.core import HomeAssistant
@@ -28,6 +29,7 @@ class EventSubscriptionCoordinator(DataUpdateCoordinator):
 
         self._storage = Store(hass, version=1, key=DOMAIN)
         self.data = None
+        self._lock = asyncio.Lock()
 
         _LOGGER.debug("EventSubscriptionCoordinator created")
 
@@ -63,53 +65,51 @@ class EventSubscriptionCoordinator(DataUpdateCoordinator):
             if eventdata["action"] != "reset":
                 message = entrydata[f"{eventdata['action']}message"]
 
-        # prepare set
-        setdata = set()
+        # Read, change and save the list under a lock, so that two calls at
+        # the same time can't overwrite each other's change. Messages are
+        # sent afterwards, so a slow or failing notify can't lose the change.
+        recipients = []
 
-        if eventdata["eventName"] in self.data.keys():
-            setdata = set(self.data[eventdata["eventName"]])
+        async with self._lock:
+            setdata = set(self.data.get(eventdata["eventName"], []))
 
-        if eventdata["action"] == "complete":
-            _LOGGER.debug(
-                f"EventSubscriptionCoordinator complete {eventdata['eventName']}"
-            )
-            if sendMessage:
-                await self.sendMessage(userids=list(setdata), message=message)
+            if eventdata["action"] == "complete":
+                _LOGGER.debug(
+                    f"EventSubscriptionCoordinator complete {eventdata['eventName']}"
+                )
+                recipients = list(setdata)
 
-            if deleteAfterCompletion:
+                if deleteAfterCompletion:
+                    setdata.clear()
+
+            if eventdata["action"] == "reset":
+                _LOGGER.debug(
+                    f"EventSubscriptionCoordinator reset {eventdata['eventName']}"
+                )
                 setdata.clear()
 
-        if eventdata["action"] == "reset":
-            _LOGGER.debug(
-                f"EventSubscriptionCoordinator reset {eventdata['eventName']}"
-            )
-            setdata.clear()
+            if eventdata["action"] == "subscribe":
+                _LOGGER.debug(
+                    f"EventSubscriptionCoordinator subscribe {eventdata['eventName']}"
+                )
+                setdata.add(eventdata["userid"])
+                recipients = [eventdata["userid"]]
 
-        # update set
-        if eventdata["action"] == "subscribe":
-            _LOGGER.debug(
-                f"EventSubscriptionCoordinator subscribe {eventdata['eventName']}"
-            )
-            setdata.add(eventdata["userid"])
+            if eventdata["action"] == "unsubscribe":
+                _LOGGER.debug(
+                    f"EventSubscriptionCoordinator unsubscribe {eventdata['eventName']}"
+                )
+                setdata.discard(eventdata["userid"])
+                recipients = [eventdata["userid"]]
 
-            if sendMessage:
-                await self.sendMessage(userids=[eventdata["userid"]], message=message)
+            self.data[eventdata["eventName"]] = list(setdata)
 
-        if eventdata["action"] == "unsubscribe":
-            _LOGGER.debug(
-                f"EventSubscriptionCoordinator unsubscribe {eventdata['eventName']}"
-            )
-            if sendMessage:
-                await self.sendMessage(userids=[eventdata["userid"]], message=message)
-
-            setdata.discard(eventdata["userid"])
-
-        # update data
-        self.data[eventdata["eventName"]] = list(setdata)
-
-        await self._storage.async_save(self.data)
+            await self._storage.async_save(self.data)
 
         self.async_update_listeners()
+
+        if sendMessage and recipients:
+            await self.sendMessage(userids=recipients, message=message)
 
     async def _async_update_data(self):
         _LOGGER.debug("EventSubscriptionCoordinator updating")

@@ -5,20 +5,46 @@ import logging
 
 from hawhodid import WhoDid
 
-from homeassistant.core import HomeAssistant, ServiceCall, Event
+import voluptuous as vol
+
+from homeassistant.core import HomeAssistant, ServiceCall
 import homeassistant.helpers.config_validation as cv
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import State
-import asyncio
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.typing import ConfigType
 
 from .coordinator import EventSubscriptionCoordinator
 
 _PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BUTTON]
 
-from .const import DOMAIN, PERSONNOTIFY_DOMAIN
+from .const import (
+    ATTR_ACTION,
+    ATTR_CUSTOMMESSAGE,
+    ATTR_SUPPRESSMESSAGE,
+    ATTR_TARGETEVENT,
+    ATTR_TARGETPERSON,
+    ATTR_EVENTNAME,
+    DOMAIN,
+    PERSONNOTIFY_DOMAIN,
+)
 
 CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
+
+RESET_SCHEMA = vol.Schema({vol.Required(ATTR_TARGETEVENT): cv.entity_id})
+COMPLETE_SCHEMA = RESET_SCHEMA.extend(
+    {vol.Optional(ATTR_CUSTOMMESSAGE): cv.string}
+)
+USER_DYNAMIC_SCHEMA = COMPLETE_SCHEMA.extend(
+    {
+        vol.Required(ATTR_ACTION): vol.In(["subscribe", "unsubscribe"]),
+        vol.Optional(ATTR_SUPPRESSMESSAGE, default=False): cv.boolean,
+    }
+)
+USER_SPECIFIC_SCHEMA = USER_DYNAMIC_SCHEMA.extend(
+    {vol.Required(ATTR_TARGETPERSON): cv.entity_ids}
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -26,7 +52,7 @@ storage = None
 coordinatorEntity = None
 
 
-async def async_setup(hass: HomeAssistant, config: ConfigEntry) -> bool:
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up eventsubscription from a config entry."""
     # ha-person-notify is listed in the manifest's dependencies, so Home
     # Assistant sets it up before this integration.
@@ -47,65 +73,73 @@ async def async_setup(hass: HomeAssistant, config: ConfigEntry) -> bool:
         if coordinatorEntity.data is None:
             coordinatorEntity.data = {}
 
+    def event_name(call: ServiceCall) -> str:
+        """Return the configured event name of the targetEvent sensor.
+
+        The entity_id can't be used for this: it is a slug of the name
+        ("Dish washer" becomes sensor.dish_washer) and can be renamed.
+        """
+        entity_id = call.data[ATTR_TARGETEVENT]
+        entity = er.async_get(hass).async_get(entity_id)
+        entry = (
+            hass.config_entries.async_get_entry(entity.config_entry_id)
+            if entity is not None and entity.config_entry_id is not None
+            else None
+        )
+        if entry is None or entry.domain != DOMAIN:
+            raise ServiceValidationError(
+                f"{entity_id} is not an eventsubscription event"
+            )
+        return entry.data[ATTR_EVENTNAME]
+
     async def handle_specific(call: ServiceCall):
-        event = call.data["targetEvent"].split(".")[1]
-        personList = hass.states.async_entity_ids(domain_filter="person")
-        personStateList = []
+        event = event_name(call)
+        message = call.data.get(ATTR_CUSTOMMESSAGE, "")
 
-        message = ""
+        for person_entity_id in call.data[ATTR_TARGETPERSON]:
+            person = hass.states.get(person_entity_id)
+            userid = person.attributes.get("user_id") if person is not None else None
+            if userid is None:
+                _LOGGER.warning(
+                    f"{person_entity_id} is not linked to a user, skipping it"
+                )
+                continue
 
-        if "customMessage" in call.data.keys():
-            message = call.data["customMessage"]
-
-        for person_id in personList:
-            personStateList.append(hass.states.get(entity_id=person_id))
-
-        for targetPerson in call.data["targetPerson"]:
-            personName = targetPerson.split(".")[1]
-            for personState in personStateList:
-                if personName == personState.attributes["id"]:
-                    _LOGGER.debug(
-                        f"Subscribing {personState.attributes['user_id']} to {event}"
-                    )
-                    await coordinatorEntity.changeState(
-                        eventdata={
-                            "eventName": event,
-                            "action": call.data["action"],
-                            "userid": personState.attributes["user_id"],
-                            "message": message,
-                        },
-                        sendMessage=not call.data["suppressMessage"],
-                        customMessage=("customMessage" in call.data.keys()),
-                    )
+            _LOGGER.debug(f"Subscribing {userid} to {event}")
+            await coordinatorEntity.changeState(
+                eventdata={
+                    "eventName": event,
+                    "action": call.data[ATTR_ACTION],
+                    "userid": userid,
+                    "message": message,
+                },
+                sendMessage=not call.data[ATTR_SUPPRESSMESSAGE],
+                customMessage=(ATTR_CUSTOMMESSAGE in call.data),
+            )
 
     async def handle_dynamic(call: ServiceCall):
+        event = event_name(call)
         whodidInstance = WhoDid(hass=call.hass)
 
         userid = await whodidInstance.getUserId(context=call.context)
 
-        if userid == None:
+        if userid is None:
             return
 
-        message = ""
-
-        if "customMessage" in call.data.keys():
-            message = call.data["customMessage"]
-
-        event = call.data["targetEvent"].split(".")[1]
         _LOGGER.debug(f"Subscribing {userid} to {event}")
         await coordinatorEntity.changeState(
             eventdata={
                 "eventName": event,
-                "action": call.data["action"],
+                "action": call.data[ATTR_ACTION],
                 "userid": userid,
-                "message": message,
+                "message": call.data.get(ATTR_CUSTOMMESSAGE, ""),
             },
-            sendMessage=not call.data["suppressMessage"],
-            customMessage=("customMessage" in call.data.keys()),
+            sendMessage=not call.data[ATTR_SUPPRESSMESSAGE],
+            customMessage=(ATTR_CUSTOMMESSAGE in call.data),
         )
 
     async def handle_reset(call: ServiceCall):
-        event = call.data["targetEvent"].split(".")[1]
+        event = event_name(call)
         _LOGGER.debug(f"Resetting {event}")
         await coordinatorEntity.changeState(
             eventdata={
@@ -117,28 +151,29 @@ async def async_setup(hass: HomeAssistant, config: ConfigEntry) -> bool:
         )
 
     async def handle_complete(call: ServiceCall):
-        event = call.data["targetEvent"].split(".")[1]
+        event = event_name(call)
         _LOGGER.debug(f"Completing {event}")
-
-        message = ""
-
-        if "customMessage" in call.data.keys():
-            message = call.data["customMessage"]
 
         await coordinatorEntity.changeState(
             eventdata={
                 "eventName": event,
                 "action": "complete",
                 "userid": "",
-                "message": message,
+                "message": call.data.get(ATTR_CUSTOMMESSAGE, ""),
             },
-            customMessage=("customMessage" in call.data.keys()),
+            customMessage=(ATTR_CUSTOMMESSAGE in call.data),
         )
 
-    hass.services.async_register(DOMAIN, "user_specific", handle_specific)
-    hass.services.async_register(DOMAIN, "user_dynamic", handle_dynamic)
-    hass.services.async_register(DOMAIN, "reset", handle_reset)
-    hass.services.async_register(DOMAIN, "complete", handle_complete)
+    hass.services.async_register(
+        DOMAIN, "user_specific", handle_specific, schema=USER_SPECIFIC_SCHEMA
+    )
+    hass.services.async_register(
+        DOMAIN, "user_dynamic", handle_dynamic, schema=USER_DYNAMIC_SCHEMA
+    )
+    hass.services.async_register(DOMAIN, "reset", handle_reset, schema=RESET_SCHEMA)
+    hass.services.async_register(
+        DOMAIN, "complete", handle_complete, schema=COMPLETE_SCHEMA
+    )
 
     return True
 
